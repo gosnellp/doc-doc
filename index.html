@@ -145,6 +145,88 @@
     padding-top: 0.15rem;
   }
 
+  /* ---- alt text panel ---- */
+
+  #alttext-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow);
+  }
+
+  #alttext-panel h3 {
+    margin: 0 0 0.25rem;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  #alttext-panel .panel-hint {
+    margin: 0 0 1rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  .img-row {
+    display: flex;
+    gap: 0.875rem;
+    padding: 0.875rem 0;
+    border-bottom: 1px solid var(--border);
+    align-items: flex-start;
+  }
+
+  .img-row:last-child { border-bottom: none; }
+
+  .img-thumb {
+    width: 80px;
+    height: 60px;
+    object-fit: contain;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    flex-shrink: 0;
+  }
+
+  .img-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .img-label {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: 0.4rem;
+    font-weight: 500;
+  }
+
+  .alt-input {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.625rem;
+    font-size: 0.875rem;
+    font-family: inherit;
+    color: var(--ink);
+    background: var(--surface);
+    resize: vertical;
+    min-height: 2.5rem;
+    line-height: 1.4;
+    transition: border-color 0.15s ease;
+  }
+
+  .alt-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(200, 74, 63, 0.12);
+  }
+
+  /* ---- download button ---- */
+
   button {
     background: var(--ink);
     color: white;
@@ -195,7 +277,7 @@
     <header>
       <h1>Doc Doc</h1>
       <p class="subtitle">Accessible Word Doc Creator</p>
-      <p class="version">v0.3.1 · Phase 2A · live-text PDFs + image extraction</p>
+      <p class="version">v0.4.0 · Phase 2B · in-app alt text UI</p>
     </header>
 
     <main>
@@ -212,12 +294,25 @@
         <ul id="headingList"></ul>
       </div>
 
+      <div id="alttext-panel" hidden>
+        <h3>Image alt text</h3>
+        <p class="panel-hint">Describe each meaningful image. Leave blank for decorative images.</p>
+        <div id="imageList"></div>
+      </div>
+
       <div id="result" hidden>
         <button id="downloadBtn">Download accessible .docx</button>
       </div>
     </main>
 
     <footer>
+      <details>
+        <summary>What's new in v0.4.0</summary>
+        <ul>
+          <li><strong>In-app alt text UI</strong> — extracted images now appear as thumbnails with text fields before download. Fill in descriptions for meaningful images; leave blank for decorative ones. Alt text is written directly into the Word document's image properties.</li>
+        </ul>
+      </details>
+
       <details>
         <summary>What's new in v0.3.1</summary>
         <ul>
@@ -230,7 +325,6 @@
         <summary>What's new in v0.3.0</summary>
         <ul>
           <li><strong>Image extraction</strong> — raster images (photos, placed graphics) are now pulled from the PDF and placed in reading order in the Word document.</li>
-          <li><strong>Alt text placeholders</strong> — each extracted image gets a blank alt text field in the Word doc. Open the file, right-click each image, and select "Edit Alt Text" to fill them in. Phase 2B will add an in-app alt text UI.</li>
           <li><strong>Image sizing</strong> — images are scaled to fit the document's content width (max 550 px) while preserving aspect ratio.</li>
         </ul>
       </details>
@@ -272,12 +366,11 @@
 
       <details>
         <summary>What this does</summary>
-        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties. Raster images are extracted and placed in reading order.</p>
+        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties. Raster images are extracted, placed in reading order, and you can add alt text before downloading.</p>
         <p>The output is a strong first draft. After downloading, open it in Word and:</p>
         <ul>
           <li>Use the Navigation Pane (View → Navigation Pane) to verify heading hierarchy</li>
           <li>Run the Accessibility Checker (Review → Check Accessibility)</li>
-          <li>Right-click each image and select "Edit Alt Text" to add descriptions</li>
           <li>Mark table headers if you have tables</li>
         </ul>
       </details>
@@ -286,7 +379,6 @@
         <summary>What this does not do (yet)</summary>
         <ul>
           <li><strong>OCR</strong> — scanned and outlined-type PDFs return little or no text. Coming in Phase 3.</li>
-          <li><strong>Image alt text</strong> — images are extracted and placed, but alt text fields are blank. Phase 2B will add an in-app alt text UI.</li>
           <li><strong>Tables</strong> — table structure is not preserved. Cells flatten into paragraphs.</li>
           <li><strong>Lists</strong> — bulleted and numbered lists currently flatten to paragraphs.</li>
           <li><strong>Heavily designed briefs</strong> — multi-region layouts with sidebars and decorative type still need a manual review pass. Phase 4's review UI is built to fix this.</li>
@@ -311,11 +403,15 @@
     const statusEl = document.getElementById('status');
     const previewEl = document.getElementById('preview');
     const headingList = document.getElementById('headingList');
+    const alttextPanel = document.getElementById('alttext-panel');
+    const imageList = document.getElementById('imageList');
     const resultEl = document.getElementById('result');
     const downloadBtn = document.getElementById('downloadBtn');
 
-    let generatedBlob = null;
+    let processedBlocks = null;
+    let processedImages = null;
     let generatedFilename = null;
+    let currentSourceFilename = null;
 
     function showStatus(msg, isError = false) {
       statusEl.textContent = msg;
@@ -325,7 +421,10 @@
 
     function hideOutput() {
       previewEl.hidden = true;
+      alttextPanel.hidden = true;
       resultEl.hidden = true;
+      processedBlocks = null;
+      processedImages = null;
     }
 
     dropzone.addEventListener('click', () => fileInput.click());
@@ -430,12 +529,12 @@
       const imgCount = allImages.length;
       const imgNote = imgCount > 0 ? `, ${imgCount} image${imgCount === 1 ? '' : 's'}` : '';
 
-      showStatus(`Building Word document… ${classified.length} blocks, ${headingCount} heading${headingCount === 1 ? '' : 's'}${imgNote}.`);
+      showStatus(`Preparing ${classified.length} blocks, ${headingCount} heading${headingCount === 1 ? '' : 's'}${imgNote}…`);
 
-      const docBlob = await buildDocx(classified, allImages, file.name);
-
-      generatedBlob = docBlob;
+      processedBlocks = classified;
+      processedImages = allImages;
       generatedFilename = file.name.replace(/\.pdf$/i, '_accessible.docx');
+      currentSourceFilename = file.name;
 
       // Heading preview
       const headings = classified.filter(b => b.type !== 'p').slice(0, 25);
@@ -459,7 +558,46 @@
       }
       previewEl.hidden = false;
 
-      const readyImgNote = imgCount > 0 ? ` · ${imgCount} image${imgCount === 1 ? '' : 's'} (add alt text in Word)` : '';
+      // Alt text UI
+      imageList.innerHTML = '';
+      if (imgCount > 0) {
+        let imgNum = 0;
+        for (const img of allImages) {
+          imgNum++;
+          const row = document.createElement('div');
+          row.className = 'img-row';
+
+          const thumb = document.createElement('img');
+          thumb.className = 'img-thumb';
+          thumb.src = `data:image/png;base64,${img.data}`;
+          thumb.alt = '';
+
+          const meta = document.createElement('div');
+          meta.className = 'img-meta';
+
+          const label = document.createElement('label');
+          label.className = 'img-label';
+          label.htmlFor = `alt_${img.id}`;
+          label.textContent = `Image ${imgNum} — page ${img.page}`;
+
+          const textarea = document.createElement('textarea');
+          textarea.id = `alt_${img.id}`;
+          textarea.className = 'alt-input';
+          textarea.rows = 2;
+          textarea.placeholder = 'Describe this image, or leave blank if decorative';
+
+          meta.appendChild(label);
+          meta.appendChild(textarea);
+          row.appendChild(thumb);
+          row.appendChild(meta);
+          imageList.appendChild(row);
+        }
+        alttextPanel.hidden = false;
+      }
+
+      const readyImgNote = imgCount > 0
+        ? ` · ${imgCount} image${imgCount === 1 ? '' : 's'} — add descriptions below`
+        : '';
       showStatus(`Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}${readyImgNote}`);
       resultEl.hidden = false;
     }
@@ -1026,7 +1164,7 @@
                 },
                 type: 'png',
                 altText: {
-                  title: item.altText || '',
+                  title: '',
                   description: item.altText || '',
                   name: item.id,
                 },
@@ -1107,16 +1245,32 @@
       return await Packer.toBlob(doc);
     }
 
-    downloadBtn.addEventListener('click', () => {
-      if (!generatedBlob) return;
-      const url = URL.createObjectURL(generatedBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = generatedFilename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBtn.addEventListener('click', async () => {
+      if (!processedBlocks) return;
+      downloadBtn.disabled = true;
+      downloadBtn.textContent = 'Building document…';
+      try {
+        // Read current alt text values from the UI fields
+        for (const img of processedImages) {
+          const el = document.getElementById(`alt_${img.id}`);
+          if (el) img.altText = el.value.trim();
+        }
+        const blob = await buildDocx(processedBlocks, processedImages, currentSourceFilename);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = generatedFilename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        console.error(err);
+        showStatus(`Error building document: ${err.message}`, true);
+      } finally {
+        downloadBtn.disabled = false;
+        downloadBtn.textContent = 'Download accessible .docx';
+      }
     });
   </script>
 </body>
