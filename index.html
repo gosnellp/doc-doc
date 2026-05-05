@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Doc Doc — Accessible Word Doc Creator</title>
+<style>
+  :root {
+    --bg: #f7f5f2;
+    --surface: #ffffff;
+    --ink: #1a1a1a;
+    --muted: #767574;
+    --border: #d8d4cf;
+    --accent: #c84a3f;
+    --accent-bg: #fdeae8;
+    --shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    margin: 0;
+    padding: 2.5rem 1.25rem;
+    min-height: 100vh;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .container {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+
+  header { margin-bottom: 2.5rem; }
+
+  h1 {
+    font-size: 2.75rem;
+    margin: 0 0 0.25rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.05;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--muted);
+    font-size: 1.125rem;
+  }
+
+  .version {
+    margin: 0.75rem 0 0;
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Monaco, Consolas, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  #dropzone {
+    background: var(--surface);
+    border: 2px dashed var(--border);
+    border-radius: 12px;
+    padding: 3rem 1.5rem;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow);
+  }
+
+  #dropzone:hover, #dropzone.hover, #dropzone:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-bg);
+    outline: none;
+  }
+
+  #dropzone p { margin: 0; font-size: 1rem; }
+  #dropzone .hint {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  #status {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.875rem 1.25rem;
+    margin-bottom: 1rem;
+    font-size: 0.95rem;
+    box-shadow: var(--shadow);
+  }
+
+  #status.error {
+    background: var(--accent-bg);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  #preview {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow);
+  }
+
+  #preview h3 {
+    margin: 0 0 0.75rem;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  #preview ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    font-size: 0.9rem;
+  }
+
+  #preview li {
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  #preview li:last-child { border-bottom: none; }
+
+  #preview .level {
+    display: inline-block;
+    flex-shrink: 0;
+    min-width: 2.25rem;
+    font-family: ui-monospace, "SF Mono", monospace;
+    font-size: 0.7rem;
+    color: var(--accent);
+    font-weight: 700;
+    padding-top: 0.15rem;
+  }
+
+  button {
+    background: var(--ink);
+    color: white;
+    border: none;
+    padding: 0.875rem 1.5rem;
+    border-radius: 8px;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+    width: 100%;
+    transition: background 0.15s ease;
+    font-family: inherit;
+    box-shadow: var(--shadow);
+  }
+
+  button:hover { background: #333; }
+  button:disabled { background: var(--muted); cursor: not-allowed; }
+
+  footer {
+    margin-top: 3rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  details {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem 1.25rem;
+    margin-bottom: 0.75rem;
+  }
+
+  details summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  details[open] summary { margin-bottom: 0.75rem; }
+  details p, details ul { margin: 0.5rem 0; line-height: 1.6; }
+  details li { margin-bottom: 0.25rem; }
+
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Doc Doc</h1>
+      <p class="subtitle">Accessible Word Doc Creator</p>
+      <p class="version">v0.2.3 · Phase 1 MVP · live-text PDFs only</p>
+    </header>
+
+    <main>
+      <div id="dropzone" role="button" tabindex="0" aria-label="Drop a PDF here or click to choose">
+        <p><strong>Drop a PDF here</strong> or click to choose</p>
+        <p class="hint">Live-text PDFs only in this version. Scanned and outlined-type support coming in Phase 3.</p>
+        <input type="file" accept="application/pdf,.pdf" id="fileInput" hidden>
+      </div>
+
+      <div id="status" hidden></div>
+
+      <div id="preview" hidden>
+        <h3>Detected headings — review in Word after download</h3>
+        <ul id="headingList"></ul>
+      </div>
+
+      <div id="result" hidden>
+        <button id="downloadBtn">Download accessible .docx</button>
+      </div>
+    </main>
+
+    <footer>
+      <details>
+        <summary>What's new in v0.2.3</summary>
+        <ul>
+          <li><strong>Character-mass tabular detection</strong> — replaces the "both sides have content" heuristic with a left/right text-mass ratio. Grading sheets (short values, long labels) trigger tabular reading; two-column bodies (balanced columns) read as columns.</li>
+          <li><strong>Linear Y-walk reading order</strong> — full-width sections (titles, spanning paragraphs) now appear at the correct vertical position rather than being pushed before or after the entire column body.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.2.2</summary>
+        <ul>
+          <li><strong>Continuous-coverage spanning check</strong> — a line is only treated as full-width when its items are continuously distributed across the gutter, not just present on both sides.</li>
+          <li><strong>Tabular vs. two-column auto-detection</strong> — initial heuristic (refined in v0.2.3).</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.2.1</summary>
+        <ul>
+          <li><strong>Line-band column detection</strong> — full-width content is identified at the line level rather than the individual text-span level.</li>
+          <li><strong>Outlier-resistant font sizing</strong> — a single decorative end-of-article glyph (❧, ◆, ■, etc.) no longer inflates a body paragraph into a heading.</li>
+          <li><strong>Trailing-symbol-aware demotion</strong> — sentences ending with a decorative ornament are still recognized as sentences and kept as body text.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.2</summary>
+        <ul>
+          <li><strong>Multi-column reading order</strong> — pages with two columns are now read top-to-bottom in each column, not across.</li>
+          <li><strong>Hard-coded Word styles</strong> — Calibri body, dark-blue heading colors, proper paragraph spacing.</li>
+          <li><strong>Soft-hyphen joining</strong> — line-break hyphens like "TYPO- GRAPHY" now reassemble properly.</li>
+          <li><strong>Stricter heading rules</strong> — long sentences and decorative-style bold tags no longer get mistakenly promoted.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What this does</summary>
+        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties.</p>
+        <p>The output is a strong first draft. After downloading, open it in Word and:</p>
+        <ul>
+          <li>Use the Navigation Pane (View → Navigation Pane) to verify heading hierarchy</li>
+          <li>Run the Accessibility Checker (Review → Check Accessibility)</li>
+          <li>Add alt text to any images you reinsert</li>
+          <li>Mark table headers if you have tables</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What this does not do (yet)</summary>
+        <ul>
+          <li><strong>OCR</strong> — scanned and outlined-type PDFs return little or no text. Coming in Phase 3.</li>
+          <li><strong>Images</strong> — embedded images are skipped in this version. Coming in Phase 2.</li>
+          <li><strong>Tables</strong> — table structure is not preserved. Cells flatten into paragraphs.</li>
+          <li><strong>Lists</strong> — bulleted and numbered lists currently flatten to paragraphs.</li>
+          <li><strong>Heavily designed briefs</strong> — multi-region layouts with sidebars and decorative type still need a manual review pass. Phase 4's review UI is built to fix this.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Privacy</summary>
+        <p>Your PDF never leaves your computer. All processing happens in this browser tab.</p>
+      </details>
+    </footer>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const statusEl = document.getElementById('status');
+    const previewEl = document.getElementById('preview');
+    const headingList = document.getElementById('headingList');
+    const resultEl = document.getElementById('result');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    let generatedBlob = null;
+    let generatedFilename = null;
+
+    function showStatus(msg, isError = false) {
+      statusEl.textContent = msg;
+      statusEl.hidden = false;
+      statusEl.classList.toggle('error', isError);
+    }
+
+    function hideOutput() {
+      previewEl.hidden = true;
+      resultEl.hidden = true;
+    }
+
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    dropzone.addEventListener('dragover', e => {
+      e.preventDefault();
+      dropzone.classList.add('hover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('hover'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('hover');
+      const file = e.dataTransfer.files[0];
+      if (file) handleFile(file);
+    });
+    fileInput.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (file) handleFile(file);
+    });
+
+    async function handleFile(file) {
+      if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+        showStatus('That file is not a PDF.', true);
+        hideOutput();
+        return;
+      }
+      hideOutput();
+      try {
+        await processPDF(file);
+      } catch (err) {
+        console.error(err);
+        showStatus(`Error: ${err.message}`, true);
+      }
+    }
+
+    async function processPDF(file) {
+      showStatus('Reading PDF...');
+
+      const buffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+
+      showStatus(`Extracting text from ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}...`);
+
+      const orderedItems = [];
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const viewport = page.getViewport({ scale: 1.0 });
+
+        const pageItems = [];
+        for (const item of textContent.items) {
+          if (!item.str) continue;
+          const t = item.transform;
+          const fontSize = Math.abs(t[3]) || item.height || 12;
+          const w = item.width && item.width > 0
+            ? item.width
+            : estWidth(item.str, fontSize);
+          pageItems.push({
+            text: item.str,
+            x: t[4],
+            y: viewport.height - t[5],
+            page: pageNum,
+            fontSize,
+            fontName: item.fontName || '',
+            width: w,
+          });
+        }
+
+        const sorted = sortPageItemsInReadingOrder(pageItems, viewport);
+        orderedItems.push(...sorted);
+      }
+
+      // Assign global reading order
+      orderedItems.forEach((item, i) => { item.readingOrder = i; });
+
+      const allText = orderedItems.map(i => i.text).join('').trim();
+      if (allText.length < 50) {
+        showStatus(
+          'No extractable text found. This PDF appears to be scanned, outlined, or image-only. Phase 1 supports live-text PDFs only — OCR is coming in Phase 3.',
+          true
+        );
+        return;
+      }
+
+      showStatus('Detecting structure...');
+
+      const blocks = buildBlocks(orderedItems);
+      const sizeClusters = clusterSizes(blocks);
+      const classified = blocks.map(b => classify(b, sizeClusters, blocks));
+
+      const headingCount = classified.filter(b => b.type !== 'p').length;
+
+      showStatus(`Building Word document... ${classified.length} blocks, ${headingCount} heading${headingCount === 1 ? '' : 's'}.`);
+
+      const docBlob = await buildDocx(classified, file.name);
+
+      generatedBlob = docBlob;
+      generatedFilename = file.name.replace(/\.pdf$/i, '_accessible.docx');
+
+      // Heading preview
+      const headings = classified.filter(b => b.type !== 'p').slice(0, 25);
+      headingList.innerHTML = '';
+      if (headings.length === 0) {
+        const li = document.createElement('li');
+        li.textContent = 'No headings detected. Document will export as continuous paragraphs.';
+        headingList.appendChild(li);
+      } else {
+        for (const h of headings) {
+          const li = document.createElement('li');
+          const lvl = document.createElement('span');
+          lvl.className = 'level';
+          lvl.textContent = h.type.toUpperCase();
+          const text = document.createElement('span');
+          text.textContent = h.text;
+          li.appendChild(lvl);
+          li.appendChild(text);
+          headingList.appendChild(li);
+        }
+      }
+      previewEl.hidden = false;
+
+      showStatus(`Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}`);
+      resultEl.hidden = false;
+    }
+
+    // ---------- helpers ----------
+
+    function estWidth(text, fontSize) {
+      return (text?.length || 0) * (fontSize || 12) * 0.5;
+    }
+
+    function dominantFontSize(items) {
+      const sizes = new Map();
+      for (const it of items) {
+        const s = roundSize(it.fontSize);
+        sizes.set(s, (sizes.get(s) || 0) + (it.text?.length || 1));
+      }
+      let best = 0;
+      let bestMass = 0;
+      for (const [s, mass] of sizes) {
+        if (mass > bestMass) { best = s; bestMass = mass; }
+      }
+      return best;
+    }
+
+    // ---------- column-aware reading order ----------
+
+    function sortPageItemsInReadingOrder(items, viewport) {
+      if (items.length < 10) {
+        items.sort((a, b) => a.y - b.y || a.x - b.x);
+        return items;
+      }
+
+      const splitX = findColumnSplit(items, viewport);
+
+      if (splitX === null) {
+        items.sort((a, b) => a.y - b.y || a.x - b.x);
+        return items;
+      }
+
+      // Group items into Y-bands (visual lines).
+      const sorted = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+      const bands = [];
+      let curBand = null;
+      for (const it of sorted) {
+        const tol = (it.fontSize || 12) * 0.5;
+        if (!curBand || (it.y - curBand.yAvg) > tol) {
+          curBand = { yAvg: it.y, items: [it] };
+          bands.push(curBand);
+        } else {
+          curBand.items.push(it);
+          curBand.yAvg = (curBand.yAvg * (curBand.items.length - 1) + it.y) / curBand.items.length;
+        }
+      }
+
+      // Tabular detection (per-page, by character mass): a grading sheet or
+      // form has heavy left/right imbalance — labels are long, values short.
+      // A real two-column body has roughly balanced text mass per side. We
+      // only count non-spanning bands so that full-width title and paragraph
+      // content doesn't pollute the ratio.
+      let totalLeftChars = 0, totalRightChars = 0, bothSidesCount = 0;
+      for (const band of bands) {
+        if (doesBandSpanGutter(band, splitX)) continue;
+        let l = 0, r = 0;
+        for (const it of band.items) {
+          const len = (it.text || '').length;
+          if (it.x + it.width / 2 < splitX) l += len;
+          else r += len;
+        }
+        if (l > 0 && r > 0) {
+          bothSidesCount++;
+          totalLeftChars += l;
+          totalRightChars += r;
+        }
+      }
+      const minMass = Math.min(totalLeftChars, totalRightChars);
+      const maxMass = Math.max(totalLeftChars, totalRightChars);
+      const isTabular = bothSidesCount >= 3 && maxMass > 0 && (minMass / maxMass) < 0.4;
+
+      // Linear Y-walk: accumulate left/right column content into buffers,
+      // and flush them whenever a spanning band (or any band, in tabular
+      // mode) interrupts. This puts full-width sections at the correct
+      // vertical position in reading order without bucket stratification.
+      const result = [];
+      let leftBuf = [];
+      let rightBuf = [];
+      const flush = () => {
+        if (leftBuf.length || rightBuf.length) {
+          result.push(...leftBuf, ...rightBuf);
+          leftBuf = [];
+          rightBuf = [];
+        }
+      };
+
+      for (const band of bands) {
+        const spanning = doesBandSpanGutter(band, splitX);
+        if (spanning || isTabular) {
+          flush();
+          const sortedBand = [...band.items].sort((a, b) => a.x - b.x);
+          result.push(...sortedBand);
+          continue;
+        }
+        for (const it of band.items) {
+          const mid = it.x + it.width / 2;
+          if (mid < splitX) leftBuf.push(it);
+          else rightBuf.push(it);
+        }
+      }
+      flush();
+
+      return result;
+    }
+
+    function doesBandSpanGutter(band, splitX) {
+      // Single item literally crossing the gutter
+      for (const it of band.items) {
+        if (it.x < splitX - 5 && it.x + it.width > splitX + 5) return true;
+      }
+      // Otherwise check whether items are continuously distributed across
+      // splitX. Find the rightmost item ending before splitX and the leftmost
+      // item starting after splitX. A small gap means continuous text spans.
+      let lastBeforeEnd = -Infinity;
+      let firstAfterStart = Infinity;
+      for (const it of band.items) {
+        const itEnd = it.x + it.width;
+        if (itEnd <= splitX + 5 && itEnd > lastBeforeEnd) lastBeforeEnd = itEnd;
+        if (it.x >= splitX - 5 && it.x < firstAfterStart) firstAfterStart = it.x;
+      }
+      if (lastBeforeEnd === -Infinity || firstAfterStart === Infinity) return false;
+      return (firstAfterStart - lastBeforeEnd) < 10;
+    }
+
+    function findColumnSplit(items, viewport) {
+      const width = Math.ceil(viewport.width);
+
+      // Full-width items (titles, paragraph runs spanning most of the page) fill
+      // the gutter area and prevent coverage from dropping low enough to detect
+      // a column boundary. Exclude them so only narrow columnar items inform the
+      // coverage profile. Fall back to all items if too few narrow ones remain.
+      const narrow = items.filter(it => (it.width || 0) < width * 0.55);
+      const analysisItems = narrow.length >= 10 ? narrow : items;
+
+      const coverage = new Array(width).fill(0);
+      for (const item of analysisItems) {
+        const start = Math.max(0, Math.floor(item.x));
+        const end = Math.min(width, Math.ceil(item.x + item.width));
+        for (let i = start; i < end; i++) coverage[i]++;
+      }
+
+      // Threshold: tolerate occasional crossings (a stray span at one Y position
+      // shouldn't mask a real column gutter). Use ≤ 10% of peak coverage.
+      let maxCoverage = 0;
+      for (let i = 0; i < width; i++) {
+        if (coverage[i] > maxCoverage) maxCoverage = coverage[i];
+      }
+      const threshold = Math.max(1, Math.floor(maxCoverage * 0.1));
+
+      const middleStart = Math.floor(width * 0.3);
+      const middleEnd = Math.floor(width * 0.7);
+
+      let bestStart = -1;
+      let bestLen = 0;
+      let curStart = -1;
+      let curLen = 0;
+
+      for (let i = middleStart; i < middleEnd; i++) {
+        if (coverage[i] <= threshold) {
+          if (curStart === -1) curStart = i;
+          curLen = i - curStart + 1;
+        } else {
+          if (curLen > bestLen) {
+            bestStart = curStart;
+            bestLen = curLen;
+          }
+          curStart = -1;
+          curLen = 0;
+        }
+      }
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+
+      // Require a substantial gap (≥ 20 px) to call it a column boundary
+      if (bestLen >= 20) {
+        return bestStart + bestLen / 2;
+      }
+      return null;
+    }
+
+    // ---------- text structuring ----------
+
+    function buildBlocks(items) {
+      // Items already in reading order — sort only by readingOrder to preserve
+      items.sort((a, b) => a.readingOrder - b.readingOrder);
+
+      // Group items into lines by Y baseline, but break on column transitions
+      // (detected as significant Y "jumps backward" in reading order)
+      const lines = [];
+      let line = null;
+      let prevY = null;
+      let prevPage = null;
+
+      for (const item of items) {
+        const yTolerance = item.fontSize * 0.5;
+        let breakLine = false;
+
+        if (!line) breakLine = true;
+        else if (item.page !== line.page) breakLine = true;
+        else {
+          // Column jump: Y goes up significantly compared to recent flow
+          if (prevY !== null && (item.y - prevY) < -50) breakLine = true;
+          else if (Math.abs(item.y - line.y) > yTolerance) breakLine = true;
+        }
+
+        if (breakLine) {
+          line = {
+            page: item.page,
+            y: item.y,
+            xStart: item.x,
+            xEnd: item.x + item.width,
+            fontSize: item.fontSize,
+            fontName: item.fontName,
+            isBold: /bold/i.test(item.fontName),
+            items: [item],
+          };
+          lines.push(line);
+        } else {
+          line.items.push(item);
+          line.fontSize = Math.max(line.fontSize, item.fontSize);
+          line.xEnd = Math.max(line.xEnd, item.x + item.width);
+          if (/bold/i.test(item.fontName)) line.isBold = true;
+        }
+        prevY = item.y;
+        prevPage = item.page;
+      }
+
+      // Build line text and recompute font size from character mass,
+      // not the running max — single decorative glyphs (end-of-article
+      // ornaments, drop caps) shouldn't inflate a line's effective size.
+      for (const ln of lines) {
+        ln.items.sort((a, b) => a.x - b.x);
+        ln.text = ln.items.map(i => i.text).join('').replace(/\s+/g, ' ').trim();
+        ln.fontSize = dominantFontSize(ln.items) || ln.fontSize;
+      }
+
+      const nonEmpty = lines.filter(l => l.text.length > 0);
+
+      // Group lines into blocks
+      const blocks = [];
+      let block = null;
+      for (let i = 0; i < nonEmpty.length; i++) {
+        const ln = nonEmpty[i];
+        const prev = i > 0 ? nonEmpty[i - 1] : null;
+        let breakHere = false;
+        if (!prev) breakHere = true;
+        else if (ln.page !== prev.page) breakHere = true;
+        else {
+          const gap = ln.y - prev.y;
+          // Column transition (Y went up)
+          if (gap < -50) breakHere = true;
+          else {
+            const expected = Math.max(ln.fontSize, prev.fontSize) * 1.5;
+            if (gap > expected) breakHere = true;
+            if (Math.abs(ln.fontSize - prev.fontSize) > 1.5) breakHere = true;
+            if (ln.isBold !== prev.isBold) breakHere = true;
+          }
+        }
+        if (breakHere) {
+          block = {
+            page: ln.page,
+            y: ln.y,
+            fontSize: ln.fontSize,
+            fontName: ln.fontName,
+            isBold: ln.isBold,
+            lines: [ln],
+          };
+          blocks.push(block);
+        } else {
+          block.lines.push(ln);
+          block.fontSize = Math.max(block.fontSize, ln.fontSize);
+          if (ln.isBold) block.isBold = true;
+        }
+      }
+
+      // Compose block text with soft-hyphen joining, and recompute
+      // block font size from character mass across all items.
+      for (const b of blocks) {
+        b.text = composeBlockText(b.lines);
+        const allItems = b.lines.flatMap(l => l.items);
+        b.fontSize = dominantFontSize(allItems) || b.fontSize;
+      }
+
+      return blocks;
+    }
+
+    function composeBlockText(lines) {
+      if (lines.length === 0) return '';
+      let text = lines[0].text;
+      for (let i = 1; i < lines.length; i++) {
+        const next = lines[i].text;
+        // Hyphen at end of previous line: word break
+        if (/\w-$/.test(text)) {
+          if (/^[a-z]/.test(next)) {
+            // lowercase continuation: drop hyphen
+            text = text.slice(0, -1) + next;
+          } else {
+            // keep hyphen, no space (e.g., "TYPO-GRAPHY")
+            text = text + next;
+          }
+        } else {
+          text = text + ' ' + next;
+        }
+      }
+      return text.replace(/\s+/g, ' ').trim();
+    }
+
+    function clusterSizes(blocks) {
+      // Body size = the size with the most total text mass
+      const weights = new Map();
+      for (const b of blocks) {
+        const s = roundSize(b.fontSize);
+        weights.set(s, (weights.get(s) || 0) + b.text.length);
+      }
+      const sorted = [...weights.entries()].sort((a, b) => b[1] - a[1]);
+      const bodySize = sorted[0][0];
+
+      // Heading sizes: significantly larger than body, sufficiently common
+      const minHeadingMass = 5; // characters — filters one-off decorative type
+      const headingSizes = [...weights.entries()]
+        .filter(([s, mass]) => s > bodySize + 0.5 && mass >= minHeadingMass)
+        .sort((a, b) => b[0] - a[0])
+        .map(([s]) => s);
+
+      const headingMap = new Map();
+      headingSizes.slice(0, 3).forEach((s, i) => headingMap.set(s, i + 1));
+
+      return { bodySize, headingMap };
+    }
+
+    function roundSize(n) {
+      return Math.round(n * 2) / 2;
+    }
+
+    function classify(block, clusters, allBlocks) {
+      const { headingMap } = clusters;
+      const s = roundSize(block.fontSize);
+
+      // Hard guards: never headings
+      if (block.text.length > 200) return { ...block, type: 'p' };
+
+      // Sentence-shaped block ending with terminal punctuation = body.
+      // Strip trailing whitespace and decorative symbols (dingbats, geometric
+      // shapes, end-of-article ornaments) before checking — otherwise a
+      // sentence ending in "❧" or "■" is misread as a heading.
+      const wordCount = block.text.split(/\s+/).length;
+      const trimmedTail = block.text.replace(/[\s\p{S}]+$/u, '');
+      const endsWithSentence = /[.!?]$/.test(trimmedTail);
+      if (endsWithSentence && wordCount > 12) {
+        return { ...block, type: 'p' };
+      }
+
+      // Size-based heading
+      if (headingMap.has(s)) {
+        return { ...block, type: `h${headingMap.get(s)}` };
+      }
+
+      // Note: bold-only promotion removed — too many decorative-tag false positives.
+      // Real H3 candidates need a distinct font size or will be flagged in Phase 4 review UI.
+
+      return { ...block, type: 'p' };
+    }
+
+    // ---------- DOCX generation ----------
+
+    async function buildDocx(blocks, sourceFilename) {
+      const { Document, Packer, Paragraph, TextRun, HeadingLevel } = docx;
+
+      const firstHeading = blocks.find(b => b.type === 'h1') || blocks.find(b => b.type !== 'p');
+      const docTitle = firstHeading
+        ? firstHeading.text.slice(0, 100)
+        : sourceFilename.replace(/\.pdf$/i, '');
+
+      const headingMap = {
+        h1: HeadingLevel.HEADING_1,
+        h2: HeadingLevel.HEADING_2,
+        h3: HeadingLevel.HEADING_3,
+      };
+
+      const lang = { value: 'en-US' };
+
+      const paragraphs = blocks.map(b => {
+        const opts = {
+          children: [new TextRun({ text: b.text, language: lang })],
+        };
+        if (headingMap[b.type]) opts.heading = headingMap[b.type];
+        return new Paragraph(opts);
+      });
+
+      const doc = new Document({
+        creator: 'Doc Doc — Accessible Word Doc Creator',
+        title: docTitle,
+        description: `Generated by Doc Doc from ${sourceFilename}`,
+        styles: {
+          default: {
+            document: {
+              run: {
+                font: 'Calibri',
+                size: 22, // 11pt
+                language: lang,
+              },
+              paragraph: {
+                spacing: { line: 276, before: 0, after: 160 }, // 1.15 line, 8pt after
+              },
+            },
+            heading1: {
+              run: {
+                font: 'Calibri',
+                size: 36, // 18pt
+                bold: true,
+                color: '1F3864',
+              },
+              paragraph: {
+                spacing: { before: 480, after: 240 }, // 24pt before, 12pt after
+                keepNext: true,
+              },
+            },
+            heading2: {
+              run: {
+                font: 'Calibri',
+                size: 28, // 14pt
+                bold: true,
+                color: '1F3864',
+              },
+              paragraph: {
+                spacing: { before: 360, after: 160 },
+                keepNext: true,
+              },
+            },
+            heading3: {
+              run: {
+                font: 'Calibri',
+                size: 24, // 12pt
+                bold: true,
+                color: '1F3864',
+              },
+              paragraph: {
+                spacing: { before: 280, after: 120 },
+                keepNext: true,
+              },
+            },
+          },
+        },
+        sections: [{
+          properties: {},
+          children: paragraphs,
+        }],
+      });
+
+      return await Packer.toBlob(doc);
+    }
+
+    downloadBtn.addEventListener('click', () => {
+      if (!generatedBlob) return;
+      const url = URL.createObjectURL(generatedBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = generatedFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  </script>
+</body>
+</html>
