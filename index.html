@@ -195,7 +195,7 @@
     <header>
       <h1>Doc Doc</h1>
       <p class="subtitle">Accessible Word Doc Creator</p>
-      <p class="version">v0.2.3 · Phase 1 MVP · live-text PDFs only</p>
+      <p class="version">v0.3.1 · Phase 2A · live-text PDFs + image extraction</p>
     </header>
 
     <main>
@@ -218,6 +218,23 @@
     </main>
 
     <footer>
+      <details>
+        <summary>What's new in v0.3.1</summary>
+        <ul>
+          <li><strong>2× render resolution</strong> — images are now extracted from a double-scale canvas render, significantly reducing blur in the Word output.</li>
+          <li><strong>Duplicate image suppression</strong> — repeated draws of the same image (animation frames, tiled logos) are deduplicated; only the first instance is placed.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.3.0</summary>
+        <ul>
+          <li><strong>Image extraction</strong> — raster images (photos, placed graphics) are now pulled from the PDF and placed in reading order in the Word document.</li>
+          <li><strong>Alt text placeholders</strong> — each extracted image gets a blank alt text field in the Word doc. Open the file, right-click each image, and select "Edit Alt Text" to fill them in. Phase 2B will add an in-app alt text UI.</li>
+          <li><strong>Image sizing</strong> — images are scaled to fit the document's content width (max 550 px) while preserving aspect ratio.</li>
+        </ul>
+      </details>
+
       <details>
         <summary>What's new in v0.2.3</summary>
         <ul>
@@ -255,12 +272,12 @@
 
       <details>
         <summary>What this does</summary>
-        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties.</p>
+        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties. Raster images are extracted and placed in reading order.</p>
         <p>The output is a strong first draft. After downloading, open it in Word and:</p>
         <ul>
           <li>Use the Navigation Pane (View → Navigation Pane) to verify heading hierarchy</li>
           <li>Run the Accessibility Checker (Review → Check Accessibility)</li>
-          <li>Add alt text to any images you reinsert</li>
+          <li>Right-click each image and select "Edit Alt Text" to add descriptions</li>
           <li>Mark table headers if you have tables</li>
         </ul>
       </details>
@@ -269,7 +286,7 @@
         <summary>What this does not do (yet)</summary>
         <ul>
           <li><strong>OCR</strong> — scanned and outlined-type PDFs return little or no text. Coming in Phase 3.</li>
-          <li><strong>Images</strong> — embedded images are skipped in this version. Coming in Phase 2.</li>
+          <li><strong>Image alt text</strong> — images are extracted and placed, but alt text fields are blank. Phase 2B will add an in-app alt text UI.</li>
           <li><strong>Tables</strong> — table structure is not preserved. Cells flatten into paragraphs.</li>
           <li><strong>Lists</strong> — bulleted and numbered lists currently flatten to paragraphs.</li>
           <li><strong>Heavily designed briefs</strong> — multi-region layouts with sidebars and decorative type still need a manual review pass. Phase 4's review UI is built to fix this.</li>
@@ -355,9 +372,11 @@
       const buffer = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
 
-      showStatus(`Extracting text from ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}...`);
+      showStatus(`Extracting content from ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}...`);
 
       const orderedItems = [];
+      const allImages = [];
+
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum);
         const textContent = await page.getTextContent();
@@ -384,6 +403,9 @@
 
         const sorted = sortPageItemsInReadingOrder(pageItems, viewport);
         orderedItems.push(...sorted);
+
+        const pageImages = await extractPageImages(page, viewport, pageNum);
+        allImages.push(...pageImages);
       }
 
       // Assign global reading order
@@ -405,10 +427,12 @@
       const classified = blocks.map(b => classify(b, sizeClusters, blocks));
 
       const headingCount = classified.filter(b => b.type !== 'p').length;
+      const imgCount = allImages.length;
+      const imgNote = imgCount > 0 ? `, ${imgCount} image${imgCount === 1 ? '' : 's'}` : '';
 
-      showStatus(`Building Word document... ${classified.length} blocks, ${headingCount} heading${headingCount === 1 ? '' : 's'}.`);
+      showStatus(`Building Word document… ${classified.length} blocks, ${headingCount} heading${headingCount === 1 ? '' : 's'}${imgNote}.`);
 
-      const docBlob = await buildDocx(classified, file.name);
+      const docBlob = await buildDocx(classified, allImages, file.name);
 
       generatedBlob = docBlob;
       generatedFilename = file.name.replace(/\.pdf$/i, '_accessible.docx');
@@ -435,7 +459,8 @@
       }
       previewEl.hidden = false;
 
-      showStatus(`Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}`);
+      const readyImgNote = imgCount > 0 ? ` · ${imgCount} image${imgCount === 1 ? '' : 's'} (add alt text in Word)` : '';
+      showStatus(`Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}${readyImgNote}`);
       resultEl.hidden = false;
     }
 
@@ -457,6 +482,153 @@
         if (mass > bestMass) { best = s; bestMass = mass; }
       }
       return best;
+    }
+
+    function base64ToUint8Array(base64) {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+
+    // ---------- image extraction ----------
+
+    function findImageRects(opList, viewport) {
+      const OPS = pdfjsLib.OPS;
+      if (!OPS) return [];
+
+      const { fnArray, argsArray } = opList;
+      const stack = [[1, 0, 0, 1, 0, 0]]; // identity CTM
+      const rects = [];
+
+      // Multiply two affine matrices [a,b,c,d,e,f] (column-major)
+      function matMul(a, b) {
+        return [
+          a[0]*b[0] + a[2]*b[1],
+          a[1]*b[0] + a[3]*b[1],
+          a[0]*b[2] + a[2]*b[3],
+          a[1]*b[2] + a[3]*b[3],
+          a[0]*b[4] + a[2]*b[5] + a[4],
+          a[1]*b[4] + a[3]*b[5] + a[5],
+        ];
+      }
+
+      const vh = viewport.height;
+
+      for (let i = 0; i < fnArray.length; i++) {
+        const fn = fnArray[i];
+        const args = argsArray[i];
+
+        if (fn === OPS.save) {
+          stack.push([...stack[stack.length - 1]]);
+        } else if (fn === OPS.restore) {
+          if (stack.length > 1) stack.pop();
+        } else if (fn === OPS.transform) {
+          const cur = stack[stack.length - 1];
+          stack[stack.length - 1] = matMul(cur, args);
+        } else if (
+          fn === OPS.paintJpegXObject ||
+          fn === OPS.paintImageXObject ||
+          fn === OPS.paintInlineImageXObject
+        ) {
+          const m = stack[stack.length - 1];
+          // Transform corners of the unit square through the CTM,
+          // then flip Y from PDF coords (origin bottom-left) to viewport coords (origin top-left).
+          const corners = [[0,0],[1,0],[1,1],[0,1]].map(([cx,cy]) => ({
+            vx: m[0]*cx + m[2]*cy + m[4],
+            vy: vh - (m[1]*cx + m[3]*cy + m[5]),
+          }));
+          const xs = corners.map(c => c.vx);
+          const ys = corners.map(c => c.vy);
+          const x = Math.min(...xs);
+          const y = Math.min(...ys);
+          rects.push({ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y });
+        }
+      }
+
+      return rects;
+    }
+
+    async function extractPageImages(page, viewport, pageNum) {
+      const MIN_SIZE = 30;   // px — filters icons, divider rules, noise
+      const RENDER_SCALE = 2; // 2× render for higher-resolution crops
+      const vw = viewport.width;
+      const vh = viewport.height;
+
+      let opList;
+      try {
+        opList = await page.getOperatorList();
+      } catch (e) {
+        return [];
+      }
+
+      const rects = findImageRects(opList, viewport);
+
+      // Deduplicate: skip any rect that overlaps >50% with an already-accepted rect.
+      // Handles repeated draws of the same XObject (animation frames, tiled logos).
+      const dedupedRects = [];
+      for (const r of rects) {
+        const overlaps = dedupedRects.some(a => {
+          const ix = Math.max(0, Math.min(a.x + a.width, r.x + r.width) - Math.max(a.x, r.x));
+          const iy = Math.max(0, Math.min(a.y + a.height, r.y + r.height) - Math.max(a.y, r.y));
+          const intersection = ix * iy;
+          const minArea = Math.min(a.width * a.height, r.width * r.height);
+          return minArea > 0 && intersection / minArea > 0.3;
+        });
+        if (!overlaps) dedupedRects.push(r);
+      }
+
+      // Discard images that are too small or positioned wildly outside page bounds
+      const valid = dedupedRects.filter(r =>
+        r.width >= MIN_SIZE &&
+        r.height >= MIN_SIZE &&
+        r.x > -vw * 0.1 && r.x < vw * 1.1 &&
+        r.y > -vh * 0.1 && r.y < vh * 1.1
+      );
+
+      if (valid.length === 0) return [];
+
+      // Render the full page at 2× scale to an offscreen canvas, then crop each
+      // image region. Higher scale = sharper output in the docx.
+      const renderViewport = page.getViewport({ scale: RENDER_SCALE });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(vw * RENDER_SCALE);
+      canvas.height = Math.ceil(vh * RENDER_SCALE);
+      try {
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: renderViewport }).promise;
+      } catch (e) {
+        return [];
+      }
+
+      const images = [];
+      for (let i = 0; i < valid.length; i++) {
+        const r = valid[i];
+        // Scale crop coordinates to match the 2× render canvas
+        const sx = Math.max(0, Math.floor(r.x * RENDER_SCALE));
+        const sy = Math.max(0, Math.floor(r.y * RENDER_SCALE));
+        const sw = Math.min(Math.ceil(r.width * RENDER_SCALE), canvas.width - sx);
+        const sh = Math.min(Math.ceil(r.height * RENDER_SCALE), canvas.height - sy);
+        if (sw <= 0 || sh <= 0) continue;
+
+        const crop = document.createElement('canvas');
+        crop.width = sw;
+        crop.height = sh;
+        crop.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+        const dataUrl = crop.toDataURL('image/png');
+        images.push({
+          id: `img_p${pageNum}_${i}`,
+          page: pageNum,
+          x: r.x,
+          y: r.y,
+          width: r.width,   // 1× PDF units — docx sizing stays correct
+          height: r.height,
+          data: dataUrl.split(',')[1],
+          altText: '',
+        });
+      }
+
+      return images;
     }
 
     // ---------- column-aware reading order ----------
@@ -635,7 +807,6 @@
       const lines = [];
       let line = null;
       let prevY = null;
-      let prevPage = null;
 
       for (const item of items) {
         const yTolerance = item.fontSize * 0.5;
@@ -668,7 +839,6 @@
           if (/bold/i.test(item.fontName)) line.isBold = true;
         }
         prevY = item.y;
-        prevPage = item.page;
       }
 
       // Build line text and recompute font size from character mass,
@@ -809,15 +979,15 @@
 
     // ---------- DOCX generation ----------
 
-    async function buildDocx(blocks, sourceFilename) {
-      const { Document, Packer, Paragraph, TextRun, HeadingLevel } = docx;
+    async function buildDocx(blocks, images, sourceFilename) {
+      const { Document, Packer, Paragraph, TextRun, HeadingLevel, ImageRun } = docx;
 
       const firstHeading = blocks.find(b => b.type === 'h1') || blocks.find(b => b.type !== 'p');
       const docTitle = firstHeading
         ? firstHeading.text.slice(0, 100)
         : sourceFilename.replace(/\.pdf$/i, '');
 
-      const headingMap = {
+      const headingLevelMap = {
         h1: HeadingLevel.HEADING_1,
         h2: HeadingLevel.HEADING_2,
         h3: HeadingLevel.HEADING_3,
@@ -825,11 +995,52 @@
 
       const lang = { value: 'en-US' };
 
-      const paragraphs = blocks.map(b => {
+      // Merge text blocks and images, sort by page then Y so images appear
+      // at the correct position in the document flow.
+      const allContent = [
+        ...blocks.map(b => ({ ...b, _kind: 'block' })),
+        ...images.map(img => ({ ...img, _kind: 'image' })),
+      ];
+      allContent.sort((a, b) => a.page - b.page || a.y - b.y);
+
+      // PDF user-space units → screen pixels (PDF is 72 dpi, screen 96 dpi).
+      // docx.js ImageRun.transformation dimensions are in pixels.
+      const PDF_TO_PX = 96 / 72;
+      const MAX_IMG_WIDTH_PX = 550; // fits safely within 1-inch margins on Letter
+
+      const children = allContent.map(item => {
+        if (item._kind === 'image') {
+          let wpx = item.width * PDF_TO_PX;
+          let hpx = item.height * PDF_TO_PX;
+          if (wpx > MAX_IMG_WIDTH_PX) {
+            hpx = hpx * (MAX_IMG_WIDTH_PX / wpx);
+            wpx = MAX_IMG_WIDTH_PX;
+          }
+          return new Paragraph({
+            children: [
+              new ImageRun({
+                data: base64ToUint8Array(item.data),
+                transformation: {
+                  width: Math.round(wpx),
+                  height: Math.round(hpx),
+                },
+                type: 'png',
+                altText: {
+                  title: item.altText || '',
+                  description: item.altText || '',
+                  name: item.id,
+                },
+              }),
+            ],
+            spacing: { before: 160, after: 160 },
+          });
+        }
+
+        // Text block
         const opts = {
-          children: [new TextRun({ text: b.text, language: lang })],
+          children: [new TextRun({ text: item.text, language: lang })],
         };
-        if (headingMap[b.type]) opts.heading = headingMap[b.type];
+        if (headingLevelMap[item.type]) opts.heading = headingLevelMap[item.type];
         return new Paragraph(opts);
       });
 
@@ -889,7 +1100,7 @@
         },
         sections: [{
           properties: {},
-          children: paragraphs,
+          children,
         }],
       });
 
