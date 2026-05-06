@@ -277,13 +277,13 @@
     <header>
       <h1>Doc Doc</h1>
       <p class="subtitle">Accessible Word Doc Creator</p>
-      <p class="version">v0.4.0 · Phase 2B · in-app alt text UI</p>
+      <p class="version">v0.5.4 · Phase 3 · OCR for scanned + outlined PDFs</p>
     </header>
 
     <main>
       <div id="dropzone" role="button" tabindex="0" aria-label="Drop a PDF here or click to choose">
         <p><strong>Drop a PDF here</strong> or click to choose</p>
-        <p class="hint">Live-text PDFs only in this version. Scanned and outlined-type support coming in Phase 3.</p>
+        <p class="hint">Supports live-text, scanned, and outlined-type PDFs.</p>
         <input type="file" accept="application/pdf,.pdf" id="fileInput" hidden>
       </div>
 
@@ -306,6 +306,47 @@
     </main>
 
     <footer>
+      <details>
+        <summary>What's new in v0.5.4</summary>
+        <ul>
+          <li><strong>Paragraph detection revised</strong> — removed the "short line ending" signal, which was misfiring on every line because Tesseract bboxes end at the last character, not the page margin. Replaced with two reliable signals: inter-line gap exceeding 50% of median line height (paragraph spacing), and first-line indent detection (next line starts right of the median left edge).</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.5.3</summary>
+        <ul>
+          <li><strong>Smarter paragraph detection (first attempt)</strong> — switched from Tesseract's built-in paragraph segmentation to a custom line-grouping algorithm.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.5.2</summary>
+        <ul>
+          <li><strong>Paragraph detection for OCR output</strong> — switched to Tesseract's paragraph-level segmentation. Lines belonging to the same paragraph are now joined correctly; only true paragraph breaks produce a new block in the Word document.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.5.1</summary>
+        <ul>
+          <li><strong>No more full-page images in scanned output</strong> — OCR-routed pages are now skipped during image extraction. A scanned page is a single raster; there are no separately extractable images within it.</li>
+          <li><strong>Word spacing fixed</strong> — OCR text now uses Tesseract's line-level output instead of individual word tokens, eliminating the run-together-words bug.</li>
+          <li><strong>Higher OCR resolution</strong> — render scale raised from 2× to 4× (~288 DPI), closer to Tesseract's 300 DPI target for reliable character recognition.</li>
+          <li><strong>Canvas preprocessing</strong> — pages are converted to grayscale with a light contrast stretch before OCR, sharpening characters against the background.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>What's new in v0.5.0</summary>
+        <ul>
+          <li><strong>OCR for scanned and outlined-type PDFs</strong> — pages with no extractable text are now automatically routed through Tesseract.js OCR. The engine loads on demand (first use only; cached after that) so live-text PDFs carry zero overhead.</li>
+          <li><strong>Per-page routing</strong> — each page is evaluated independently, so mixed PDFs (some live-text, some scanned) are handled correctly in a single pass.</li>
+          <li><strong>OCR progress indicator</strong> — status updates per page ("OCR — page 2 of 5…") keep you informed during longer jobs.</li>
+          <li><strong>Low-confidence warning</strong> — if OCR confidence is below 70% on any page, a caution note appears in the status bar after processing.</li>
+        </ul>
+      </details>
+
       <details>
         <summary>What's new in v0.4.0</summary>
         <ul>
@@ -366,7 +407,7 @@
 
       <details>
         <summary>What this does</summary>
-        <p>Doc Doc reads a live-text PDF and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties. Raster images are extracted, placed in reading order, and you can add alt text before downloading.</p>
+        <p>Doc Doc reads a PDF — live-text, scanned, or outlined-type — and generates a Word document with proper accessibility metadata: heading styles applied, document language set to English (US), and a document title in core properties. Raster images are extracted, placed in reading order, and you can add alt text before downloading. Scanned and outlined-type pages are processed automatically with Tesseract OCR.</p>
         <p>The output is a strong first draft. After downloading, open it in Word and:</p>
         <ul>
           <li>Use the Navigation Pane (View → Navigation Pane) to verify heading hierarchy</li>
@@ -378,7 +419,6 @@
       <details>
         <summary>What this does not do (yet)</summary>
         <ul>
-          <li><strong>OCR</strong> — scanned and outlined-type PDFs return little or no text. Coming in Phase 3.</li>
           <li><strong>Tables</strong> — table structure is not preserved. Cells flatten into paragraphs.</li>
           <li><strong>Lists</strong> — bulleted and numbered lists currently flatten to paragraphs.</li>
           <li><strong>Heavily designed briefs</strong> — multi-region layouts with sidebars and decorative type still need a manual review pass. Phase 4's review UI is built to fix this.</li>
@@ -412,6 +452,21 @@
     let processedImages = null;
     let generatedFilename = null;
     let currentSourceFilename = null;
+    let tesseractReady = false;
+
+    async function loadTesseract() {
+      if (tesseractReady || typeof Tesseract !== 'undefined') {
+        tesseractReady = true;
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://unpkg.com/tesseract.js@5/dist/tesseract.min.js';
+        s.onload = () => { tesseractReady = true; resolve(); };
+        s.onerror = () => reject(new Error('Could not load OCR engine. Check your internet connection.'));
+        document.head.appendChild(s);
+      });
+    }
 
     function showStatus(msg, isError = false) {
       statusEl.textContent = msg;
@@ -475,45 +530,74 @@
 
       const orderedItems = [];
       const allImages = [];
+      let ocrWorker = null;
+      const lowConfidencePages = [];
+      const ocrPageNums = new Set();
 
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum);
         const textContent = await page.getTextContent();
         const viewport = page.getViewport({ scale: 1.0 });
 
-        const pageItems = [];
-        for (const item of textContent.items) {
-          if (!item.str) continue;
-          const t = item.transform;
-          const fontSize = Math.abs(t[3]) || item.height || 12;
-          const w = item.width && item.width > 0
-            ? item.width
-            : estWidth(item.str, fontSize);
-          pageItems.push({
-            text: item.str,
-            x: t[4],
-            y: viewport.height - t[5],
-            page: pageNum,
-            fontSize,
-            fontName: item.fontName || '',
-            width: w,
-          });
+        const rawPageText = textContent.items.map(i => i.str).join('').trim();
+
+        let pageItems;
+        if (rawPageText.length >= 50) {
+          // Live-text path
+          pageItems = [];
+          for (const item of textContent.items) {
+            if (!item.str) continue;
+            const t = item.transform;
+            const fontSize = Math.abs(t[3]) || item.height || 12;
+            const w = item.width && item.width > 0
+              ? item.width
+              : estWidth(item.str, fontSize);
+            pageItems.push({
+              text: item.str,
+              x: t[4],
+              y: viewport.height - t[5],
+              page: pageNum,
+              fontSize,
+              fontName: item.fontName || '',
+              width: w,
+            });
+          }
+        } else {
+          // OCR path — lazy-init worker on first need
+          if (!ocrWorker) {
+            showStatus('Downloading OCR engine (first time only — cached after this)…');
+            await loadTesseract();
+            ocrWorker = await Tesseract.createWorker('eng', 1, {
+              workerPath: 'https://unpkg.com/tesseract.js@5/dist/worker.min.js',
+              langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+              corePath: 'https://unpkg.com/tesseract.js-core@5/tesseract-core-simd-lstm.wasm.js',
+            });
+          }
+          showStatus(`OCR — page ${pageNum} of ${pdf.numPages}…`);
+          const { items, avgConfidence } = await ocrPage(page, viewport, pageNum, ocrWorker);
+          pageItems = items;
+          ocrPageNums.add(pageNum);
+          if (items.length > 0 && avgConfidence < 70) lowConfidencePages.push(pageNum);
         }
 
         const sorted = sortPageItemsInReadingOrder(pageItems, viewport);
         orderedItems.push(...sorted);
 
-        const pageImages = await extractPageImages(page, viewport, pageNum);
-        allImages.push(...pageImages);
+        if (!ocrPageNums.has(pageNum)) {
+          const pageImages = await extractPageImages(page, viewport, pageNum);
+          allImages.push(...pageImages);
+        }
       }
+
+      if (ocrWorker) { await ocrWorker.terminate(); ocrWorker = null; }
 
       // Assign global reading order
       orderedItems.forEach((item, i) => { item.readingOrder = i; });
 
       const allText = orderedItems.map(i => i.text).join('').trim();
-      if (allText.length < 50) {
+      if (allText.length < 10) {
         showStatus(
-          'No extractable text found. This PDF appears to be scanned, outlined, or image-only. Phase 1 supports live-text PDFs only — OCR is coming in Phase 3.',
+          'No text could be extracted or recognized from this PDF. The scan quality may be too low for OCR.',
           true
         );
         return;
@@ -598,7 +682,11 @@
       const readyImgNote = imgCount > 0
         ? ` · ${imgCount} image${imgCount === 1 ? '' : 's'} — add descriptions below`
         : '';
-      showStatus(`Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}${readyImgNote}`);
+      let readyMsg = `Ready · ${classified.length} blocks · ${headingCount} heading${headingCount === 1 ? '' : 's'} · ${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}${readyImgNote}`;
+      if (lowConfidencePages.length > 0) {
+        readyMsg += ` · ⚠ Low OCR confidence on page${lowConfidencePages.length === 1 ? '' : 's'} ${lowConfidencePages.join(', ')} — review carefully in Word`;
+      }
+      showStatus(readyMsg);
       resultEl.hidden = false;
     }
 
@@ -767,6 +855,102 @@
       }
 
       return images;
+    }
+
+    // ---------- OCR ----------
+
+    async function ocrPage(page, viewport, pageNum, worker) {
+      const OCR_SCALE = 4;
+      const renderViewport = page.getViewport({ scale: OCR_SCALE });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width * OCR_SCALE);
+      canvas.height = Math.ceil(viewport.height * OCR_SCALE);
+
+      try {
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: renderViewport }).promise;
+      } catch (e) {
+        return { items: [], avgConfidence: 0 };
+      }
+
+      // Grayscale + light contrast stretch before OCR — improves accuracy on scanned pages
+      const ctx = canvas.getContext('2d');
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imageData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const stretched = gray < 128 ? Math.max(0, gray - 20) : Math.min(255, gray + 20);
+        d[i] = d[i + 1] = d[i + 2] = stretched;
+      }
+      ctx.putImageData(imageData, 0, 0);
+
+      let result;
+      try {
+        result = await worker.recognize(canvas);
+      } catch (e) {
+        return { items: [], avgConfidence: 0 };
+      }
+
+      // Custom paragraph grouping on Tesseract lines.
+      // Two signals only — "prevEndsShort" was removed because Tesseract bboxes end
+      // at the last character, not the margin, so short-ending words fire it on every line.
+      // Signal 1: gap > 50% of median line height (extra spacing between paragraphs).
+      // Signal 2: next line starts right of median left edge (first-line indent).
+      const ocrLines = result.data.lines
+        .filter(l => l.text.trim())
+        .sort((a, b) => a.bbox.y0 - b.bbox.y0);
+
+      const items = [];
+      let totalConfidence = 0;
+      let paraCount = 0;
+
+      if (ocrLines.length > 0) {
+        // Calibrate thresholds from actual line geometry
+        const lineHeights = ocrLines.map(l => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+        const medianLineH = lineHeights[Math.floor(lineHeights.length / 2)] || (12 * OCR_SCALE);
+
+        const x0s = ocrLines.map(l => l.bbox.x0).sort((a, b) => a - b);
+        const medianX0 = x0s[Math.floor(x0s.length / 2)];
+
+        const gapThreshold = medianLineH * 0.5;        // extra para spacing
+        const indentMin = medianX0 + medianLineH * 0.3; // first-line indent
+
+        // Group consecutive lines into paragraphs
+        const groups = [];
+        let current = [ocrLines[0]];
+        for (let i = 1; i < ocrLines.length; i++) {
+          const prev = ocrLines[i - 1];
+          const curr = ocrLines[i];
+          const gap = curr.bbox.y0 - prev.bbox.y1;
+          const currIndented = curr.bbox.x0 > indentMin;
+          if (gap > gapThreshold || currIndented) {
+            groups.push(current);
+            current = [curr];
+          } else {
+            current.push(curr);
+          }
+        }
+        groups.push(current);
+
+        for (const group of groups) {
+          const text = group.map(l => l.text.trim()).join(' ').replace(/\s+/g, ' ').trim();
+          if (!text) continue;
+
+          const gx0 = Math.min(...group.map(l => l.bbox.x0));
+          const gx1 = Math.max(...group.map(l => l.bbox.x1));
+          const x = gx0 / OCR_SCALE;
+          const y = group[0].bbox.y0 / OCR_SCALE;
+          const w = Math.max(1, (gx1 - gx0) / OCR_SCALE);
+          const firstLineH = (group[0].bbox.y1 - group[0].bbox.y0) / OCR_SCALE;
+          const fontSize = Math.max(8, firstLineH * 0.72);
+          const confidence = group.reduce((s, l) => s + l.confidence, 0) / group.length;
+
+          items.push({ text, x, y, page: pageNum, fontSize, fontName: 'OCR', width: w });
+          totalConfidence += confidence;
+          paraCount++;
+        }
+      }
+
+      return { items, avgConfidence: paraCount > 0 ? totalConfidence / paraCount : 0 };
     }
 
     // ---------- column-aware reading order ----------
